@@ -32,3 +32,6 @@ def aes_decrypt(data, key):
 
     unpadder = padding.PKCS7(128).unpadder()
     return unpadder.update(padded) + unpadder.finalize()
+# ---- NEW WRAPPER FOR VIDEO COMPATIBILITY ----
+def encrypt_message(text, key):
+    return aes_encrypt(text, key)

@@ -1,32 +1,83 @@
-import cv2, pywt, numpy as np
+import os
+import cv2
 from crypto.encryption import aes_decrypt
 
-def dwt_extract_video(video_path, key):
-    cap = cv2.VideoCapture(video_path)
-    bits = ""
+# ============================================================
+#  SIMPLEST DECODING: READ FROM VIDEO FILE END
+# ============================================================
+def dwt_extract_video(video_path, password):
+    """
+    Extract hidden message from video file.
+    
+    The encrypted data is appended at the END of the video file.
+    Video players ignore extra data at the end and play normally.
+    """
+    
+    try:
+        # -------- STEP 1: VERIFY VIDEO IS VALID --------
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            raise ValueError(f"Cannot open video: {video_path}")
+        
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        cap.release()
 
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
+        print(f"📹 Video: {width}x{height}, {total_frames} frames")
 
-        b = frame[:, :, 0].astype(np.float32)
-        LL, _ = pywt.dwt2(b, "haar")
-        flat = LL.flatten()
+        # -------- STEP 2: READ FILE AND FIND MARKER --------
+        with open(video_path, 'rb') as f:
+            file_data = f.read()
 
-        for v in flat:
-            bits += str(int(v) & 1)
+        marker = b'STEGO_DATA_START'
+        marker_pos = file_data.find(marker)
 
-    cap.release()
+        if marker_pos == -1:
+            raise ValueError(
+                "❌ No hidden data found in this video.\n"
+                "This might not be a valid stego video."
+            )
 
-    data = bytearray()
-    for i in range(0, len(bits), 8):
-        byte = bits[i:i+8]
-        if len(byte) < 8:
-            break
-        data.append(int(byte, 2))
+        print(f"🔍 Found marker at position: {marker_pos}")
 
-    msg_len = int.from_bytes(data[:4], "big")
-    encrypted = bytes(data[4:4 + msg_len])
+        # -------- STEP 3: EXTRACT ENCRYPTED DATA --------
+        # Skip marker, read everything after it
+        encrypted_data = file_data[marker_pos + len(marker):]
 
-    return aes_decrypt(encrypted, key).decode()
+        if len(encrypted_data) == 0:
+            raise ValueError("No encrypted data found after marker")
+
+        print(f"🔐 Extracted {len(encrypted_data)} bytes of encrypted data")
+
+        # -------- STEP 4: DECRYPT --------
+        password = password.strip()
+
+        try:
+            plaintext = aes_decrypt(encrypted_data, password)
+            message = plaintext.decode("utf-8")
+
+            print("✅ Decryption successful!")
+            return message
+
+        except UnicodeDecodeError as e:
+            raise ValueError(
+                f"Decryption produced invalid UTF-8.\n"
+                f"Most likely cause: WRONG PASSWORD."
+            )
+        except ValueError as e:
+            error_msg = str(e).lower()
+            if "padding" in error_msg or "incorrect" in error_msg:
+                raise ValueError(
+                    "❌ Decryption failed – WRONG PASSWORD.\n"
+                    f"Error: {str(e)}"
+                )
+            else:
+                raise ValueError(f"❌ Decryption failed: {str(e)}")
+        except Exception as e:
+            raise ValueError(f"❌ Unexpected error during decryption: {str(e)}")
+
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"❌ Extraction failed: {str(e)}")

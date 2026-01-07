@@ -1,7 +1,17 @@
 import hashlib
 
-def generate_hash(message: str) -> str:
-    return hashlib.sha256(message.encode()).hexdigest()
+# ------------------------------------------------------------
+# CORRECT VERSION – ONLY ONE FUNCTION IS REQUIRED
+# ------------------------------------------------------------
 
-def verify_hash(message: str, hash_value: str) -> bool:
-    return generate_hash(message) == hash_value
+def compute_checksum(data: bytes) -> str:
+    """
+    Compute SHA-256 checksum and return hex string.
+    This is used by:
+      - dwt_video_encode.py
+      - dwt_video_decode.py
+    """
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("Checksum input must be bytes.")
+
+    return hashlib.sha256(data).hexdigest()

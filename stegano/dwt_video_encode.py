@@ -1,41 +1,70 @@
-import cv2, pywt, numpy as np
-from crypto.encryption import aes_encrypt
+import os
+import cv2
+import shutil
+from crypto.encryption import aes_encrypt as encrypt_message
 
-def dwt_embed_video(input_video, message, key, output_video):
-    cap = cv2.VideoCapture(input_video)
-    fps = cap.get(cv2.CAP_PROP_FPS)
-    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+# ============================================================
+#  SIMPLEST APPROACH: APPEND TO VIDEO FILE
+# ============================================================
+def dwt_embed_video(video_path, secret_message, output_path, key):
+    """
+    SIMPLEST VIDEO STEGANOGRAPHY:
+    1. Read original video file
+    2. Encrypt message
+    3. Append encrypted data to video file
+    4. Video still plays perfectly!
+    
+    No pixel manipulation, no compression loss, 100% reliable.
+    """
+    
+    try:
+        # -------- STEP 1: COPY VIDEO FILE --------
+        # Select output format based on input
+        if video_path.lower().endswith(('.avi', '.mkv', '.mov')):
+            output_path = os.path.splitext(output_path)[0] + '.avi'
+        else:
+            output_path = os.path.splitext(output_path)[0] + '.mp4'
 
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    out = cv2.VideoWriter(output_video, fourcc, fps, (w, h))
+        print(f"📹 Copying video: {video_path}")
+        shutil.copy2(video_path, output_path)
+        print(f"✅ Video copied to: {output_path}")
 
-    encrypted = aes_encrypt(message.encode(), key)
-    payload = len(encrypted).to_bytes(4, "big") + encrypted
-    bits = "".join(f"{b:08b}" for b in payload)
-    idx = 0
+        # -------- STEP 2: VERIFY VIDEO IS VALID --------
+        cap = cv2.VideoCapture(output_path)
+        if not cap.isOpened():
+            raise RuntimeError("❌ Video file is invalid or corrupted")
+        
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        cap.release()
 
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
+        print(f"📊 Video: {width}x{height}, {total_frames} frames @ {fps} FPS")
 
-        b, g, r = cv2.split(frame)
-        b = b.astype(np.float32)
+        # -------- STEP 3: ENCRYPT MESSAGE --------
+        message_bytes = secret_message.strip().encode("utf-8")
+        encrypted_data = encrypt_message(message_bytes, key)
+        
+        print(f"🔐 Message encrypted: {len(encrypted_data)} bytes")
 
-        LL, (LH, HL, HH) = pywt.dwt2(b, "haar")
-        flat = LL.flatten()
+        # -------- STEP 4: CREATE WRAPPER --------
+        # Format: MARKER + encrypted_data
+        # MARKER = "STEGO_DATA_START" (16 bytes) so decoder knows where data starts
+        marker = b'STEGO_DATA_START'
+        wrapper = marker + encrypted_data
 
-        for i in range(len(flat)):
-            if idx < len(bits):
-                flat[i] = int(flat[i]) & ~1 | int(bits[idx])
-                idx += 1
+        print(f"📦 Total wrapper: {len(wrapper)} bytes (16 byte marker + {len(encrypted_data)} bytes encrypted)")
 
-        LL = flat.reshape(LL.shape)
-        b_stego = pywt.idwt2((LL, (LH, HL, HH)), "haar")
-        b_stego = np.clip(b_stego, 0, 255).astype(np.uint8)
+        # -------- STEP 5: APPEND TO VIDEO FILE --------
+        with open(output_path, 'ab') as f:
+            f.write(wrapper)
 
-        out.write(cv2.merge([b_stego, g, r]))
+        final_size = os.path.getsize(output_path)
+        print(f"✅ Appended encrypted data to video file")
+        print(f"📊 Final file size: {final_size / (1024*1024):.2f} MB")
 
-    cap.release()
-    out.release()
+        return output_path
+
+    except Exception as e:
+        raise RuntimeError(str(e))

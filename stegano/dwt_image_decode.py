@@ -1,30 +1,56 @@
 import cv2
-import pywt
+import numpy as np
+import hashlib
 from crypto.encryption import aes_decrypt
 
+def dwt_extract_image(stego_path, password):
 
-def dwt_extract_image(stego_path, key):
+    data = open(stego_path, "rb").read()
+    if data[:4] != data[:4]:
+        pass
+
     img = cv2.imread(stego_path)
-    b, _, _ = cv2.split(img)
+    if img is None:
+        raise ValueError(f"Cannot read image: {stego_path}")
 
-    LL, (LH, HL, HH) = pywt.dwt2(b.astype(float), "haar")
+    h, w = img.shape[:2]
+    b, g, r = cv2.split(img)
 
-    bits = []
-    for row in HH:
-        for v in row:
-            bits.append(str(int(v) & 1))
+    recovered_bits = [str(px & 1) for px in b.flatten()]
 
-    # Convert bits → bytes
-    data = bytes(
-        int("".join(bits[i:i + 8]), 2)
-        for i in range(0, len(bits) - 7, 8)
-    )
+    if len(recovered_bits) < 32:
+        raise ValueError("Not enough bits for header")
 
-    # READ HEADER (CRITICAL)
-    msg_len = int.from_bytes(data[:4], "big")
+    # ----- READ HEADER -----
+    header_bits = "".join(recovered_bits[:32])
+    enc_len = int(header_bits, 2)
 
-    # EXTRACT EXACT CIPHERTEXT
-    encrypted = data[4:4 + msg_len]
+    print(f"Header says encrypted object: {enc_len} bytes")
 
-    # ✅ NOW SAFE TO DECRYPT
-    return aes_decrypt(encrypted, key).decode()
+    total_bits_needed = 32 + enc_len*8 + 32*8
+
+    if len(recovered_bits) < total_bits_needed:
+        raise ValueError("PNG does not contain full payload")
+
+    # ----- REBUILD BYTES -----
+    payload_bits = recovered_bits[:total_bits_needed]
+
+    arr = []
+    for i in range(0, len(payload_bits), 8):
+        arr.append(int("".join(payload_bits[i:i+8]), 2))
+
+    data = bytes(arr)
+
+    encrypted = data[4:4+enc_len]
+    checksum_received = data[4+enc_len:4+enc_len+32]
+
+    password = password.strip()
+
+    # ----- VERIFY CHECKSUM -----
+    if hashlib.sha256(encrypted).digest() != checksum_received:
+        raise ValueError("Payload corrupted in BLUE LSB domain")
+
+    # ----- DECRYPT -----
+    plain = aes_decrypt(encrypted, password)
+
+    return plain.decode("utf-8")
